@@ -58,7 +58,7 @@ const AT = new Date(2026, 10, 18, 16, 0);               // a Wednesday afternoon
 
   console.log('\n--- turning rarer while you watch ---');
   const t = await page(`(() => { if (sessionStorage.getItem('seeded')) return; sessionStorage.setItem('seeded', '1');
-    localStorage.setItem('pip.state.v1', JSON.stringify({ mode: 'focus', status: 'idle', seed: ${JSON.stringify(S)}, grown: 0, luck: 1 })); })()`);
+    localStorage.setItem('pip.state.v1', JSON.stringify({ settings: { countUp: false, version: 2 }, mode: 'focus', status: 'idle', seed: ${JSON.stringify(S)}, grown: 0, luck: 1 })); })()`);
   const pot = () => t.evaluate(() => { const s = document.querySelector('#potNow svg'); return { kind: s.dataset.kind, tier: document.getElementById('potNow').dataset.tier }; });
   const toast = () => t.evaluate(() => { const x = [...document.querySelectorAll('.toast-text')].pop(); return x ? x.textContent : null; });
   const want = await t.evaluate(s => ({ before: Plants.kindFor(s, 10, 1), after: Plants.kindFor(s, 16, 1) }), S);

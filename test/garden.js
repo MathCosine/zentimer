@@ -43,6 +43,8 @@ const MIN = 60 * 1000;
   }
 
   const a = await device('A');
+  // sessions of a length, here: counting up the day is test/zen.js
+  await a.evaluate(() => document.getElementById('countUp').click()); await a.clock.runFor(300);
 
   console.log('--- the pets have gone; a seed is waiting ---');
   check('no pets anywhere', await a.evaluate(() => [!!window.Pet, !!document.getElementById('petCanvas'), !!document.getElementById('petBtn')]), [false, false, false]);

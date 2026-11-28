@@ -60,7 +60,10 @@ const { chromium } = require('./browser');
   await step('split off', async () => { await p.click('#splitBtn'); });
   await step('timer', async () => { await p.click('#startPause'); await p.waitForTimeout(400); await p.click('#startPause');
     await p.click('#reset'); await p.click('#countdown'); await p.waitForTimeout(150);
-    await p.locator('#presets button').nth(2).click(); await p.click('#plus'); await p.click('#minus'); });
+    // counting up (where it starts) has no lengths: off for a session of a length, and on again
+    await p.click('#countUp'); await p.waitForTimeout(150);
+    await p.locator('#presets button').nth(2).click(); await p.click('#plus'); await p.click('#minus');
+    await p.click('#countUp'); await p.waitForTimeout(150); });
   await step('tools', async () => { await p.click('#menuBtn'); await p.waitForTimeout(200);
     for (const id of ['soundBtn','notifyBtn','themeBtn']) {
     const n = p.locator('#' + id); if (await n.count()) { await n.click(); await p.waitForTimeout(150); await n.click(); } }

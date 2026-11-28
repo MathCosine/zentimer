@@ -32,8 +32,8 @@
 
   var settings = {
     hour12: false, sound: true, notify: false, theme: 'auto',
-    countUp: false,                     // the clock counts up today's study, from zero each day, with no end
-    plantEvery: 30 * MIN,               // counting up, a plant is grown and a new one planted this often
+    countUp: true,                      // the clock counts up today's study, from zero each day, with no end
+    version: 2,                         // 2: counting up became how pip starts (see restore)
     textSize: 'large',                  // a step up from the browser's own size: small labels were too small
     focusMs: 30 * MIN, breakMs: 10 * MIN,
     presets: [15, 30, 45, 60, 90, 120],
@@ -186,18 +186,14 @@
 
   /* Counting up, the clock is the day's study: it starts at zero each day
      and runs whenever you are focusing, with no end you have to pick, and
-     every so often (plantEvery) the plant that has been growing goes into
-     the garden and a new one is planted, without stopping. Underneath it is
+     every half hour (PLANT_EVERY) the plant that has been growing goes into
+     the garden and a new one is planted, without stopping. It is how pip
+     starts; count up again turns it off, for a session of a length. Underneath it is
      a twelve hour session, so pausing, finishing, the break after it, and
      the garden all work as they do for any other. */
   function counting() { return settings.countUp && timer.mode === 'focus'; }
   function focusLength() { return settings.countUp ? MAX_DURATION : settings.focusMs; }
-  function plantEvery() { return Math.min(240 * MIN, Math.max(5 * MIN, settings.plantEvery || 30 * MIN)); }
-  // 'every 30 minutes', 'every hour', 'every 2 hours'
-  function everyWords(ms) {
-    var m = Math.round(ms / MIN);
-    return 'every ' + (m % 60 ? m + ' minutes' : m === 60 ? 'hour' : m / 60 + ' hours');
-  }
+  var PLANT_EVERY = 30 * MIN;
 
   function clampDuration(ms) {
     return Math.min(MAX_DURATION, Math.max(MIN_DURATION, Math.round(ms)));
@@ -304,12 +300,12 @@
     timer.luck = window.Garden && Garden.luck ? Garden.luck(now) : 1;
   }
 
-  /* Counting up, a plant that has grown for plantEvery goes into the garden
+  /* Counting up, a plant that has grown for half an hour goes into the garden
      and a new seed goes in, the clock carrying on. Away for a while with it
      running, it catches up: a plant for each stretch, said once. */
   function ripen(now) {
     if (!counting() || timer.status !== 'running' || !timer.seed) return;
-    var every = plantEvery(), grew = 0;
+    var every = PLANT_EVERY, grew = 0;
     while (timer.grown >= every && grew < 48) {
       var extra = timer.grown - every;
       timer.grown = every;
@@ -667,7 +663,7 @@
     paint(el.countdown, 'textContent', timer.status === 'done' && !up
       ? (overtime >= 1000 ? '+' + clockFace(overtime) : '0:00')
       : clockFace(shown));
-    el.countdown.title = up ? 'Today\u2019s study, counting up \u2014 a new plant ' + everyWords(plantEvery()) : 'Click to set the length';
+    el.countdown.title = up ? 'Today\u2019s study, counting up \u2014 a new plant every half hour' : 'Click to set the length';
 
     paintRing(now);
 
@@ -723,8 +719,8 @@
   /* Counting up, the line under the clock says when the next plant is due
      (the clock itself says how long today has been). */
   function upLine(now) {
-    var every = plantEvery();
-    if (!timer.seed || timer.status === 'idle') return 'a new plant ' + everyWords(every) + ' of study';
+    var every = PLANT_EVERY;
+    if (!timer.seed || timer.status === 'idle') return 'a new plant every half hour of study';
     var left = Math.max(0, every - focusedNow(now));
     // (and how many today, where there is room to say it)
     var roomy = !window.matchMedia || window.matchMedia('(min-width: 600px)').matches;
@@ -939,12 +935,13 @@
       });
     }
     Array.prototype.forEach.call(el.presets.children, function (button) {
-      var active = Math.round((settings.countUp ? plantEvery() : settings.focusMs) / MIN) === +button.dataset.min;
+      var active = !settings.countUp && Math.round(settings.focusMs / MIN) === +button.dataset.min;
       button.setAttribute('aria-current', active ? 'true' : 'false');
-      var tip = settings.countUp ? 'a new plant ' + everyWords(+button.dataset.min * MIN) : button.dataset.min + ' minutes';
-      if (button.title !== tip) button.title = tip;
     });
     el.countUp.setAttribute('aria-pressed', String(!!settings.countUp));
+    var tip = settings.countUp ? 'Counting up today\u2019s study, a new plant every half hour \u2014 tap for a session of a set length'
+      : 'Count up today\u2019s study instead, with no end: a new plant every half hour';
+    if (el.countUp.title !== tip) el.countUp.title = tip;
     document.body.classList.toggle('counting-up', !!settings.countUp);
   }
 
@@ -1045,11 +1042,11 @@
     if (!button) return;
     var length = +button.dataset.min * MIN;
     if (settings.countUp) {
-      // counting up there is no length: they say how often a plant grows (count up again goes back)
-      settings.plantEvery = Math.min(240 * MIN, Math.max(5 * MIN, length));
-      if (window.Motion) Motion.toast('a new plant ' + everyWords(plantEvery()) + ' of study');
-      save(); render();
-      return;
+      if (timer.mode === 'focus' && timer.status !== 'idle') {
+        if (window.Motion) Motion.toast('finish this session first \u2014 then pick a length');
+        return;
+      }
+      settings.countUp = false;
     }
     if (timer.mode === 'break') {
       // choose the next session length without cutting the break short
@@ -1363,7 +1360,13 @@
         settings.notify = !!stored.settings.notify;
         settings.theme = stored.settings.theme || 'auto';
         settings.countUp = !!stored.settings.countUp;
-        if (+stored.settings.plantEvery > 0) settings.plantEvery = +stored.settings.plantEvery;
+        /* Counting up the day is how pip starts now, so a desk from before
+           it starts that way too -- once, and not in the middle of a
+           session (it waits for the next time it is opened between them). */
+        if ((stored.settings.version || 1) < 2) {
+          var midway = stored.mode !== 'break' && stored.status && stored.status !== 'idle';
+          if (midway) settings.version = 1; else settings.countUp = true;
+        }
         if (TEXT_SIZES[stored.settings.textSize]) settings.textSize = stored.settings.textSize;
         if (Array.isArray(stored.settings.presets) && stored.settings.presets.length) {
           settings.presets = stored.settings.presets
@@ -1402,6 +1405,11 @@
         timer.status = 'paused';
       }
       if (timer.status === 'done' && timer.endAt && now - timer.endAt > HOUR) reset(true);
+    }
+    // between sessions, the next one is the kind the settings say: counting up has no end to reach
+    if (timer.mode === 'focus' && timer.status === 'idle') {
+      timer.duration = focusLength();
+      timer.remaining = timer.duration;
     }
 
     if (settings.notify && (!('Notification' in window) || Notification.permission !== 'granted')) {

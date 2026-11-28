@@ -21,7 +21,7 @@ without a Supabase project.
     node test/groq.js         the AI on your own Groq key: checked before it is kept, kept in the browser only, two models and a judge
     node test/garden.js       a session grows a plant, five in a week a tree; kept, synced, a new week
     node test/rarity.js       rarer plants: the odds, turning rarer mid-session, luck, rarer trees, the collection
-    node test/zen.js          focus mode: the timer alone, full screen; counting up the day, a plant every half hour, finishing, remembered
+    node test/zen.js          focus mode: the timer alone, full screen; counting up the day (the default), a plant every half hour, finishing, remembered, older desks
     node test/behind.js       a database a version behind: links kept, then sent once schema.sql is run
     node test/undo.js         undo, and the bin
     node test/findweek.js     searching, and the week

@@ -1,10 +1,11 @@
 /* Focus mode and counting up. Focus mode is the timer alone, filling the
    screen -- the rest of the desk stepped away, the plant big -- and Esc, the
-   cross or the button again brings it all back. Counting up, the clock is the
-   day's study, from zero each morning, with no end; every half hour (or as
-   often as the lengths say) a plant goes into the garden and a new one starts,
+   cross or the button again brings it all back. Counting up -- where pip
+   starts -- the clock is the day's study, from zero each morning, with no
+   end; every half hour a plant goes into the garden and a new one starts,
    without stopping; finish puts what was growing in the garden and starts the
-   break. Both are remembered. */
+   break; count up again goes back to sessions of a length. Both are
+   remembered. */
 const { chromium } = require('./browser');
 const MIN = 60 * 1000;
 
@@ -28,11 +29,11 @@ const MIN = 60 * 1000;
   const picked = () => p.evaluate(() => [...document.querySelectorAll('#presets [aria-current="true"]')].map(b => b.textContent));
   const toast = () => p.evaluate(() => { const t = [...document.querySelectorAll('.toast-text')].pop(); return t ? t.textContent : null; });
 
-  console.log('--- counting up: the day so far ---');
-  await p.click('#countUp'); await p.clock.runFor(300);
+  console.log('--- counting up the day: where pip starts ---');
   check('it starts from nothing, the day so far', [await face(), await p.evaluate(() => document.getElementById('phase').textContent),
     await p.evaluate(() => document.getElementById('countUp').getAttribute('aria-pressed'))], ['0:00', 'today', 'true']);
-  check('the lengths say how often a plant grows', [await picked(), await line()], [['30'], 'a new plant every 30 minutes of study']);
+  check('no lengths to pick: plants come every half hour on their own', [await hidden('#presets'), await hidden('#minus'), await line()],
+    [true, true, 'a new plant every half hour of study']);
   await p.click('#startPause'); await p.clock.runFor(500);
   await p.clock.fastForward(10 * MIN); await p.clock.runFor(1200);
   check('ten minutes in, it says ten minutes', /^10:0\d$/.test(await face()), true);
@@ -46,10 +47,7 @@ const MIN = 60 * 1000;
   await p.clock.fastForward(105 * MIN); await p.clock.runFor(1500);
   check('away for a while, it catches up: a plant for every half hour', [/^2:20:0\d$/.test(await face()), await p.evaluate(() => Garden.count()),
     await p.evaluate(() => Garden.weeks()[0].plants.map(x => x.mins))], [true, 4, [30, 30, 30, 30]]);
-  await p.locator('#presets button', { hasText: '45' }).click(); await p.clock.runFor(300);
-  check('a length picked in the middle changes how often, and it keeps going', [await picked(), await toast(),
-    await p.evaluate(() => [document.getElementById('countUp').getAttribute('aria-pressed'), document.body.dataset.status]), await line()],
-    [['45'], 'a new plant every 45 minutes of study', ['true', 'running'], 'next plant in 25m · 4 plants today']);
+  check('the line says the next one is ten minutes off, and how many today', await line(), 'next plant in 10m · 4 plants today');
   await p.click('#reset'); await p.clock.runFor(800);
   check('finish: what was growing goes into the garden', [await p.evaluate(() => Garden.count()), await p.evaluate(() => Garden.last().mins)], [5, 20]);
   check('and the break begins, counting down', [await p.evaluate(() => document.body.dataset.mode), /^(10:00|9:5\d)$/.test(await face())], ['break', true]);
@@ -65,13 +63,13 @@ const MIN = 60 * 1000;
 
   console.log('\n--- remembered, and a new day ---');
   await p.reload(); await p.clock.runFor(1500);
-  check('after a reload it still counts up, from where the day was, every 45 minutes', [/^2:22:0\d$/.test(await face()),
-    await p.evaluate(() => document.getElementById('countUp').getAttribute('aria-pressed')), await picked()], [true, 'true', ['45']]);
+  check('after a reload it still counts up, from where the day was', [/^2:22:0\d$/.test(await face()),
+    await p.evaluate(() => document.getElementById('countUp').getAttribute('aria-pressed'))], [true, 'true']);
   await p.clock.fastForward(12 * 60 * MIN); await p.clock.runFor(1500);
   check('the next morning it starts from zero again', await face(), '0:00');
   await p.click('#countUp'); await p.clock.runFor(300);
-  check('count up again goes back to counting down, the length as it was', [await face(),
-    await p.evaluate(() => document.getElementById('countUp').getAttribute('aria-pressed')), await picked()], ['30:00', 'false', ['30']]);
+  check('count up again goes back to counting down, the lengths back', [await face(),
+    await p.evaluate(() => document.getElementById('countUp').getAttribute('aria-pressed')), await picked(), await hidden('#presets')], ['30:00', 'false', ['30'], false]);
   await p.locator('#presets button', { hasText: '45' }).click(); await p.clock.runFor(300);
   check('and the lengths are lengths again', await face(), '45:00');
 
@@ -105,6 +103,36 @@ const MIN = 60 * 1000;
   check('it fits a phone, nothing off the edge', await q.evaluate(() => {
     const els = ['#potNow', '#countdown', '#startPause', '#zenExit'].map(s => document.querySelector(s).getBoundingClientRect());
     return els.every(r => r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight); }), true);
+
+  console.log('\n--- a fresh desk, and one from before ---');
+  async function desk(state) {
+    const c = await b.newContext({ viewport: { width: 1280, height: 820 } });
+    if (state) await c.addInitScript(`(() => { if (sessionStorage.getItem('seeded')) return; sessionStorage.setItem('seeded', '1');
+      localStorage.setItem('pip.state.v1', ${JSON.stringify(JSON.stringify(state))}); })()`);
+    const d = await c.newPage();
+    d.on('pageerror', e => errs.push('DESK: ' + e.message));
+    await d.clock.install({ time: new Date(2026, 10, 16, 9, 0) });
+    await d.goto('http://127.0.0.1:8899/app/'); await d.clock.runFor(1500);
+    return d;
+  }
+  const look = d => d.evaluate(() => [document.getElementById('countdown').textContent, document.getElementById('countUp').getAttribute('aria-pressed')]);
+  const fresh = await desk();
+  check('a new desk counts up the day', await look(fresh), ['0:00', 'true']);
+  await fresh.click('#startPause'); await fresh.clock.runFor(500);
+  await fresh.clock.fastForward(50 * MIN); await fresh.clock.runFor(1500);
+  check('and runs past half an hour, a plant grown on the way, no break', [/^50:0\d$/.test((await look(fresh))[0]),
+    await fresh.evaluate(() => [document.body.dataset.mode, document.body.dataset.status, Garden.count()])], [true, ['focus', 'running', 1]]);
+  const before = await desk({ settings: { countUp: false, focusMs: 45 * MIN }, mode: 'focus', status: 'idle', duration: 45 * MIN, remaining: 45 * MIN });
+  check('a desk from before, between sessions, counts up too, from now on', await look(before), ['0:00', 'true']);
+  await before.reload(); await before.clock.runFor(1500);
+  await before.click('#countUp'); await before.clock.runFor(300);
+  await before.reload(); await before.clock.runFor(1500);
+  check('and turned off, it stays off, its length as it was', await look(before), ['45:00', 'false']);
+  const midway = await desk({ settings: { countUp: false, focusMs: 45 * MIN }, mode: 'focus', status: 'paused', duration: 45 * MIN, remaining: 20 * MIN, seed: 'mid', grown: 25 * MIN });
+  check('one in the middle of a session is left to finish it', await look(midway), ['20:00', 'false']);
+  await midway.click('#reset'); await midway.clock.runFor(500);
+  await midway.reload(); await midway.clock.runFor(1500);
+  check('and counts up the next time it is opened between them', await look(midway), [await midway.evaluate(() => document.getElementById('countdown').textContent), 'true']);
 
   console.log(`\n${pass} passed, ${fail} failed, ${errs.length} console errors`);
   errs.slice(0, 5).forEach(e => console.log('  !', e));
