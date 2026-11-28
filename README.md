@@ -156,9 +156,14 @@ The corner button on the timer (or ⚙ → **focus mode**, or `f`) makes the tim
 screen: the plant, big, with the time, what it is for, and start. The rest of the desk steps
 away, and it goes full screen where the browser allows. `Esc` or the × brings it all back.
 
-**count up**, beside the session lengths, runs a session from 0:00 with no end — the plant
-grows all the way through it — until you press **finish**: the plant goes into the garden and
-the break begins. Picking a length between sessions goes back to counting down.
+**count up**, beside the session lengths, turns the clock into how long you have studied
+today: it starts at 0:00 each day, runs whenever you are focusing (countdown sessions earlier
+in the day count too), and has no end. Every 30 minutes of it, the plant that has been growing
+goes into the garden and a new one is planted, without stopping; the line under the clock says
+when the next is due. While counting up, the lengths choose how often a plant grows (every 15
+minutes to every 2 hours: longer grows taller plants, with more rolls at a rare one), and
+pressing **count up** again goes back to counting down. **finish** puts what was growing into
+the garden and starts a break.
 
 ## Everything else
 

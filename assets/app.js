@@ -32,7 +32,8 @@
 
   var settings = {
     hour12: false, sound: true, notify: false, theme: 'auto',
-    countUp: false,                     // a session that counts up from zero, with no end
+    countUp: false,                     // the clock counts up today's study, from zero each day, with no end
+    plantEvery: 30 * MIN,               // counting up, a plant is grown and a new one planted this often
     textSize: 'large',                  // a step up from the browser's own size: small labels were too small
     focusMs: 30 * MIN, breakMs: 10 * MIN,
     presets: [15, 30, 45, 60, 90, 120],
@@ -183,13 +184,20 @@
     return d.getTime();
   }
 
-  /* Counting up is a session with no end you have to pick: it runs from zero
-     until you say it is finished (or for twelve hours, whichever is first),
-     and the plant grows all the way through it. Underneath it is a twelve
-     hour session shown the other way round, so pausing, the break after it,
-     and the garden all work as they do for any other. */
+  /* Counting up, the clock is the day's study: it starts at zero each day
+     and runs whenever you are focusing, with no end you have to pick, and
+     every so often (plantEvery) the plant that has been growing goes into
+     the garden and a new one is planted, without stopping. Underneath it is
+     a twelve hour session, so pausing, finishing, the break after it, and
+     the garden all work as they do for any other. */
   function counting() { return settings.countUp && timer.mode === 'focus'; }
   function focusLength() { return settings.countUp ? MAX_DURATION : settings.focusMs; }
+  function plantEvery() { return Math.min(240 * MIN, Math.max(5 * MIN, settings.plantEvery || 30 * MIN)); }
+  // 'every 30 minutes', 'every hour', 'every 2 hours'
+  function everyWords(ms) {
+    var m = Math.round(ms / MIN);
+    return 'every ' + (m % 60 ? m + ' minutes' : m === 60 ? 'hour' : m / 60 + ' hours');
+  }
 
   function clampDuration(ms) {
     return Math.min(MAX_DURATION, Math.max(MIN_DURATION, Math.round(ms)));
@@ -200,6 +208,13 @@
   function rollDay() {
     var today = dayKey();
     if (stats.day !== today) stats = { day: today, sessions: 0, focused: 0 };
+  }
+
+  // how long today has been spent focusing, to the moment
+  function todayFocused(now) {
+    rollDay();
+    var running = timer.status === 'running' && timer.mode === 'focus' && timer.endAt;
+    return stats.focused + (running ? Math.max(0, Math.min(now, timer.endAt) - lastAccrual) : 0);
   }
 
   function accrue(now) {
@@ -275,15 +290,40 @@
       working = assignment();
       if (working) working.since = now;
       // a new seed for a new session; a paused one carries on growing the same plant
-      // (and the luck it grows with is the week's, as it was when it was planted)
-      if (!timer.seed) {
-        timer.seed = 'p' + now.toString(36) + Math.random().toString(36).slice(2, 7); timer.grown = 0;
-        timer.luck = window.Garden && Garden.luck ? Garden.luck(now) : 1;
-      }
+      if (!timer.seed) sow(now);
     }
     unlockAudio();
     requestWakeLock();
     save(); render();
+  }
+
+  // a new seed in the pot (and the luck it grows with is the week's, as it is now)
+  function sow(now) {
+    timer.seed = 'p' + now.toString(36) + Math.random().toString(36).slice(2, 7);
+    timer.grown = 0;
+    timer.luck = window.Garden && Garden.luck ? Garden.luck(now) : 1;
+  }
+
+  /* Counting up, a plant that has grown for plantEvery goes into the garden
+     and a new seed goes in, the clock carrying on. Away for a while with it
+     running, it catches up: a plant for each stretch, said once. */
+  function ripen(now) {
+    if (!counting() || timer.status !== 'running' || !timer.seed) return;
+    var every = plantEvery(), grew = 0;
+    while (timer.grown >= every && grew < 48) {
+      var extra = timer.grown - every;
+      timer.grown = every;
+      harvest(working ? working.title : '', grew > 0);
+      rollDay();
+      stats.sessions += 1;
+      sow(now);
+      timer.grown = extra;
+      grew++;
+    }
+    if (!grew) return;
+    potKey = '';
+    if (window.Motion && el.pot) Motion.burst(el.pot, '#7fb07a');
+    save(); renderStats();
   }
 
   function pause() {
@@ -622,19 +662,20 @@
     var remaining = timer.status === 'running' ? timer.endAt - now : timer.remaining;
     var overtime = timer.status === 'done' && timer.endAt ? Math.max(0, now - timer.endAt) : 0;
     var up = counting();
-    var shown = up ? Math.max(0, timer.duration - Math.max(0, remaining)) : Math.max(0, remaining);
+    var shown = up ? todayFocused(now) : Math.max(0, remaining);
 
     paint(el.countdown, 'textContent', timer.status === 'done' && !up
       ? (overtime >= 1000 ? '+' + clockFace(overtime) : '0:00')
       : clockFace(shown));
-    el.countdown.title = up ? 'Counting up \u2014 finish when you are done' : 'Click to set the length';
+    el.countdown.title = up ? 'Today\u2019s study, counting up \u2014 a new plant ' + everyWords(plantEvery()) : 'Click to set the length';
 
     paintRing(now);
 
     if (el.body.dataset.status !== timer.status) el.body.dataset.status = timer.status;
     if (el.body.dataset.mode !== timer.mode) el.body.dataset.mode = timer.mode;
 
-    paint(el.phase, 'textContent', PHASES[timer.mode][timer.status]);
+    paint(el.phase, 'textContent', up && timer.status === 'idle' ? 'today' : PHASES[timer.mode][timer.status]);
+    if (up) paint(el.stats, 'textContent', upLine(now));
 
     var doing = timer.mode === 'focus' ? (working || assignment()) : null;
     var growing = '';
@@ -667,6 +708,31 @@
   }
 
 
+  // plants grown today, counted again only when the garden or the day changes
+  var grownKey = '', grownCount = 0;
+  function grownToday() {
+    if (!window.Garden) return 0;
+    var today = dayKey(), key = today + ':' + Garden.count();
+    if (key !== grownKey) {
+      grownKey = key;
+      grownCount = Garden.thisWeek().plants.filter(function (p) { return p.day === today; }).length;
+    }
+    return grownCount;
+  }
+
+  /* Counting up, the line under the clock says when the next plant is due
+     (the clock itself says how long today has been). */
+  function upLine(now) {
+    var every = plantEvery();
+    if (!timer.seed || timer.status === 'idle') return 'a new plant ' + everyWords(every) + ' of study';
+    var left = Math.max(0, every - focusedNow(now));
+    // (and how many today, where there is room to say it)
+    var roomy = !window.matchMedia || window.matchMedia('(min-width: 600px)').matches;
+    var grown = roomy ? grownToday() : 0;
+    return 'next plant in ' + (left < MIN ? 'under a minute' : humanSpan(Math.ceil(left / MIN) * MIN)) +
+      (grown ? ' · ' + grown + (grown === 1 ? ' plant' : ' plants') + ' today' : '');
+  }
+
   function renderStats() {
     rollDay();
     var sessions = stats.sessions + (stats.sessions === 1 ? ' session' : ' sessions');
@@ -675,7 +741,7 @@
     else if (stats.sessions === 0) text = humanSpan(stats.focused) + ' focused';    // the first, still going
     else if (stats.focused < MIN) text = sessions + ' done';
     else text = sessions + ' · ' + humanSpan(stats.focused) + ' focused';
-    paint(el.stats, 'textContent', text);
+    paint(el.stats, 'textContent', counting() ? upLine(Date.now()) : text);
 
     if (window.Garden) Garden.paintSill(el.sill);
   }
@@ -748,6 +814,7 @@
     checkAlarms(now);
     if (timer.status === 'running') {
       accrue(now);
+      ripen(now);
       timer.remaining = timer.endAt - now;
       if (timer.remaining <= 0) { complete(false); return; }
       if (now - lastSave > 10000) save();
@@ -872,8 +939,10 @@
       });
     }
     Array.prototype.forEach.call(el.presets.children, function (button) {
-      var active = !settings.countUp && Math.round(settings.focusMs / MIN) === +button.dataset.min;
+      var active = Math.round((settings.countUp ? plantEvery() : settings.focusMs) / MIN) === +button.dataset.min;
       button.setAttribute('aria-current', active ? 'true' : 'false');
+      var tip = settings.countUp ? 'a new plant ' + everyWords(+button.dataset.min * MIN) : button.dataset.min + ' minutes';
+      if (button.title !== tip) button.title = tip;
     });
     el.countUp.setAttribute('aria-pressed', String(!!settings.countUp));
     document.body.classList.toggle('counting-up', !!settings.countUp);
@@ -976,11 +1045,11 @@
     if (!button) return;
     var length = +button.dataset.min * MIN;
     if (settings.countUp) {
-      if (timer.mode === 'focus' && timer.status !== 'idle') {
-        if (window.Motion) Motion.toast('finish this session first \u2014 then pick a length');
-        return;
-      }
-      settings.countUp = false;
+      // counting up there is no length: they say how often a plant grows (count up again goes back)
+      settings.plantEvery = Math.min(240 * MIN, Math.max(5 * MIN, length));
+      if (window.Motion) Motion.toast('a new plant ' + everyWords(plantEvery()) + ' of study');
+      save(); render();
+      return;
     }
     if (timer.mode === 'break') {
       // choose the next session length without cutting the break short
@@ -1294,6 +1363,7 @@
         settings.notify = !!stored.settings.notify;
         settings.theme = stored.settings.theme || 'auto';
         settings.countUp = !!stored.settings.countUp;
+        if (+stored.settings.plantEvery > 0) settings.plantEvery = +stored.settings.plantEvery;
         if (TEXT_SIZES[stored.settings.textSize]) settings.textSize = stored.settings.textSize;
         if (Array.isArray(stored.settings.presets) && stored.settings.presets.length) {
           settings.presets = stored.settings.presets
